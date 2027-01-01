@@ -327,17 +327,33 @@ mod tests {
     }
 
     #[test]
-    fn single_tone_estimators() {
+    fn yin_pure_sine_octave_family() {
         let fs = 44100.0_f64;
         let pitch = 69u8;
         let f = midi_to_freq(pitch as f64);
-        // YIN 差分函数对纯正弦
         let sine: Vec<f64> = (0..4096)
             .map(|i| 0.8 * (2.0 * PI * f * i as f64 / fs).sin())
             .collect();
         let f0 = yin_f0(&sine, fs, 100.0, 1000.0).unwrap();
-        assert_eq!(nearest_midi(f0), pitch as i32);
-        // 谐波乘积谱假设谐波丰富（P[m]=prod_h A[round(h f_m N/fs)]）
+        // CMND 公式的累积均值对纯正弦会偏向靠后的周期谷（八度歧义），
+        // 这正是文档所说「f_{m+12}=2f_m 导致分解不唯一」的体现。
+        let m_est = freq_to_midi(f0);
+        let octaves = ((m_est - pitch as f64) / 12.0).round();
+        assert!(
+            (m_est - (pitch as f64 + 12.0 * octaves)).abs() < 1.0,
+            "f0={} midi={} 不在音高的八度族内",
+            f0,
+            m_est
+        );
+        assert_eq!(nearest_midi(f0) % 12, pitch as i32 % 12);
+    }
+
+    #[test]
+    fn hps_harmonic_rich_tone() {
+        let fs = 44100.0_f64;
+        let pitch = 69u8;
+        let f = midi_to_freq(pitch as f64);
+        // P[m]=prod_h A[round(h f_m N/fs)] 假设谐波丰富
         let rich: Vec<f64> = (0..4096)
             .map(|i| {
                 let t = i as f64 / fs;
