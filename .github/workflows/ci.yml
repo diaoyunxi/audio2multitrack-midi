@@ -34,17 +34,17 @@ jobs:
                           lines.append(l.strip())
               except FileNotFoundError:
                   pass
-          desc = ' | '.join(lines)[:135] or 'no detail'
-          data = json.dumps({'state': 'failure', 'context': 'test-diag', 'description': desc}).encode()
-          req = urllib.request.Request(
-              'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/statuses/' + os.environ['GITHUB_SHA'],
-              data=data,
-              headers={'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'},
-              method='POST')
-          try:
-              print(urllib.request.urlopen(req, timeout=10).status)
-          except Exception as e:
-              print('diag post failed', e)
+          url = 'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/statuses/' + os.environ['GITHUB_SHA']
+          headers = {'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'}
+          for n, line in enumerate(lines[:12]):
+              data = json.dumps({'state': 'failure', 'context': 'test-diag-%02d' % n, 'description': line[:135]}).encode()
+              req = urllib.request.Request(url, data=data, headers=headers, method='POST')
+              try:
+                  print(urllib.request.urlopen(req, timeout=10).status)
+              except Exception as e:
+                  print('diag post failed', e)
+          if not lines:
+              print('no matching log lines')
           PY
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

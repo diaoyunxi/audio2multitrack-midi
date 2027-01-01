@@ -331,13 +331,25 @@ mod tests {
         let fs = 44100.0_f64;
         let pitch = 69u8;
         let f = midi_to_freq(pitch as f64);
-        let x: Vec<f64> = (0..4096)
+        // YIN 差分函数对纯正弦
+        let sine: Vec<f64> = (0..4096)
             .map(|i| 0.8 * (2.0 * PI * f * i as f64 / fs).sin())
             .collect();
-        let mag = stft_magnitude(&x, 2048, 512)[0].clone();
-        assert_eq!(harmonic_product_spectrum(&mag, fs, 2048, 21, 108, 5), pitch);
-        let f0 = yin_f0(&x, fs, 100.0, 1000.0).unwrap();
+        let f0 = yin_f0(&sine, fs, 100.0, 1000.0).unwrap();
         assert_eq!(nearest_midi(f0), pitch as i32);
+        // 谐波乘积谱假设谐波丰富（P[m]=prod_h A[round(h f_m N/fs)]）
+        let rich: Vec<f64> = (0..4096)
+            .map(|i| {
+                let t = i as f64 / fs;
+                let mut s = 0.0_f64;
+                for h in 1..=5 {
+                    s += (1.0 / h as f64) * (2.0 * PI * h as f64 * f * t).sin();
+                }
+                0.6 * s
+            })
+            .collect();
+        let mag = stft_magnitude(&rich, 2048, 512)[0].clone();
+        assert_eq!(harmonic_product_spectrum(&mag, fs, 2048, 21, 108, 5), pitch);
     }
 
     #[test]
