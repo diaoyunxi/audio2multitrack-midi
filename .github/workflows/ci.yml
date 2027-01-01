@@ -1,0 +1,23 @@
+name: build-test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --all-targets
+      - name: Test
+        run: cargo test --all-targets
+      - name: Generate synthetic demo audio
+        run: cargo run --release --example gen_demo -- demo.wav
+      - name: End-to-end transcription
+        run: cargo run --release -- -i demo.wav -o demo.mid --clusters 3 --bpm 120
+      - name: Verify MIDI header
+        run: python3 -c "d=open('demo.mid','rb').read(); assert d[:4]==b'MThd' and d[8:10]==b'\\x00\\x01'; print('SMF Type 1 OK', len(d), 'bytes', d[10]*256+d[11], 'tracks')"

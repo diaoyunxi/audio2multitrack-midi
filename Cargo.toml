@@ -1,0 +1,24 @@
+[package]
+name = "audio2multitrack-midi"
+version = "0.1.0"
+edition = "2021"
+description = "纯 Rust / 纯数学公式：多声道杂糅音频 -> 按音色分轨的多轨 MIDI (SMF Type 1)"
+license = "MIT"
+readme = "README.md"
+
+[lib]
+name = "audio2multitrack_midi"
+path = "src/lib.rs"
+
+[[bin]]
+name = "audio2midi"
+path = "src/main.rs"
+
+[[example]]
+name = "gen_demo"
+path = "examples/gen_demo.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3

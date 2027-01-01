@@ -1,0 +1,213 @@
+//! 多声道杂糅音频 -> 按音色分轨的多轨 MIDI（SMF Type 1）
+//!
+//! 全部为纯 Rust + 文档中的数学公式，无第三方 crate、无模型权重、无外部运行时。
+//! 公式索引（对应问答分享文档）：
+//!   第 0 节  x(t)=sum_i s_i(t)+eps，MAP: argmin D(x, sum s_i) + lambda R(E)
+//!   第 1 节  STFT A[k,t]；f_m=440*2^((m-69)/12)；CQT 型音高格 B[b,t]=sum_k A phi_b
+//!   第 2 节  谐波字典 W[k,m]；min_H ||A-WH||^2 + lambda ||h_t||_1
+//!   第 3 节  YIN 差分函数 / 谐波乘积谱（单音闭式近似，作为可复用估计器）
+//!   第 4 节  谱通量 O[t]；滞回 a_m[t]；力度 L_i,v_i；Delta tick
+//!   第 5 节  0x90|ch / 0x80|ch 报文映射
+//!   音色分轨 = 谐波包络特征 + 确定性 k-means（文档未覆盖，属无监督启发式）
+
+pub mod decompose;
+pub mod dsp;
+pub mod events;
+pub mod midi;
+pub mod timbre;
+pub mod wav;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    /// 平方距离 + L1 稀疏：ISTA 近端梯度
+    Ista,
+    /// KL 散度 NMF 乘性更新
+    Kl,
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub fft_size: usize,
+    pub hop: usize,
+    pub pitch_lo: u8,
+    pub pitch_hi: u8,
+    pub bins_per_semitone: usize,
+    pub harmonics: usize,
+    pub lambda: f64,
+    pub iterations: usize,
+    pub rule: Rule,
+    pub theta_hi: f64,
+    pub theta_lo: f64,
+    pub gamma: f64,
+    pub l_ref: f64,
+    pub l_max: f64,
+    pub bpm: f64,
+    pub ppq: u32,
+    pub clusters: usize,
+    pub min_frames: usize,
+    pub require_onset: bool,
+    pub channel: u8,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            fft_size: 2048,
+            hop: 256,
+            pitch_lo: 21,
+            pitch_hi: 108,
+            bins_per_semitone: 1,
+            harmonics: 6,
+            lambda: 0.02,
+            iterations: 60,
+            rule: Rule::Ista,
+            theta_hi: 0.18,
+            theta_lo: 0.08,
+            gamma: 1.5,
+            l_ref: -60.0,
+            l_max: 0.0,
+            bpm: 120.0,
+            ppq: 480,
+            clusters: 3,
+            min_frames: 3,
+            require_onset: false,
+            channel: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Report {
+    pub frames: usize,
+    pub sample_rate: f64,
+    pub channels: usize,
+    pub onsets: usize,
+    pub events: usize,
+    pub tracks: usize,
+    pub duration_sec: f64,
+}
+
+fn normalize_grid(grid: &mut [Vec<f64>]) {
+    let max = grid
+        .iter()
+        .flat_map(|r| r.iter())
+        .fold(0.0_f64, |a, &v| a.max(v));
+    if max > 0.0 {
+        for row in grid.iter_mut() {
+            for v in row.iter_mut() {
+                *v /= max;
+            }
+        }
+    }
+}
+
+/// 主流程：WAV -> STFT -> 字典稀疏分解 -> 事件化 -> 音色聚类 -> 多轨 SMF
+pub fn transcribe(w: &wav::Wav, cfg: &Config) -> Result<(Vec<midi::TimbreTrack>, Report), String> {
+    let fft_size = cfg.fft_size.max(64).next_power_of_two();
+    let hop = cfg.hop.max(1);
+    let fs = w.sample_rate;
+    if fs <= 0.0 || w.samples.is_empty() {
+        return Err("音频为空或采样率非法".to_string());
+    }
+
+    // 第 1 节
+    let frames = dsp::stft_magnitude(&w.samples, fft_size, hop);
+    if frames.is_empty() {
+        return Err(format!("音频过短，不足一帧 (N={})", fft_size));
+    }
+    let mut grid = dsp::pitch_grid(
+        &frames, fs, fft_size, cfg.pitch_lo, cfg.pitch_hi, cfg.bins_per_semitone,
+    );
+    normalize_grid(&mut grid);
+
+    // 第 2 节
+    let dict = dsp::harmonic_dictionary(
+        fft_size, fs, cfg.pitch_lo, cfg.pitch_hi, cfg.harmonics,
+    );
+    let mut h = match cfg.rule {
+        Rule::Ista => decompose::ista(&frames, &dict, cfg.lambda, cfg.iterations),
+        Rule::Kl => decompose::nmf_kl(&frames, &dict, cfg.iterations),
+    };
+    decompose::normalize(&mut h);
+
+    // 第 4 节
+    let flux = events::spectral_flux(&grid);
+    let onset_set = events::onsets(&flux, cfg.gamma);
+    let ep = events::EventParams {
+        theta_hi: cfg.theta_hi,
+        theta_lo: cfg.theta_lo,
+        hop,
+        fs,
+        bpm: cfg.bpm,
+        ppq: cfg.ppq,
+        pitch_lo: cfg.pitch_lo,
+        bins_per_semitone: cfg.bins_per_semitone,
+        l_ref: cfg.l_ref,
+        l_max: cfg.l_max,
+        min_frames: cfg.min_frames,
+        require_onset: cfg.require_onset,
+    };
+    let evs = events::build_events(&h, &grid, &onset_set, &ep);
+
+    // 音色分轨
+    let tc = timbre::TimbreConfig {
+        harmonics: cfg.harmonics,
+        fft_size,
+        fs,
+        pitch_lo: cfg.pitch_lo,
+        bins_per_semitone: cfg.bins_per_semitone,
+        clusters: cfg.clusters.max(1),
+    };
+    let (assign, centers) = timbre::assign_tracks(&evs, &frames, &grid, &tc);
+    let mut groups: Vec<Vec<events::NoteEvent>> = vec![Vec::new(); centers.len()];
+    for (i, e) in evs.iter().enumerate() {
+        let c = assign[i].min(groups.len().saturating_sub(1));
+        groups[c].push(e.clone());
+    }
+    let mut tracks: Vec<midi::TimbreTrack> = Vec::new();
+    for (c, g) in groups.into_iter().enumerate() {
+        if g.is_empty() {
+            continue; // 空簇不产出空轨
+        }
+        let (label, program) = timbre::describe(&centers[c]);
+        tracks.push(midi::TimbreTrack {
+            label: label.to_string(),
+            program,
+            events: g,
+        });
+    }
+
+    let report = Report {
+        frames: frames.len(),
+        sample_rate: fs,
+        channels: w.channels,
+        onsets: onset_set.len(),
+        events: evs.len(),
+        tracks: tracks.len(),
+        duration_sec: w.samples.len() as f64 / fs,
+    };
+    Ok((tracks, report))
+}
+
+/// 端到端：读 WAV 文件，写多轨 MIDI 文件
+pub fn run(input: &str, output: &str, cfg: &Config) -> Result<Report, String> {
+    let w = wav::read_wav(input)?;
+    let (tracks, report) = transcribe(&w, cfg)?;
+    let mc = midi::MidiConfig { ppq: cfg.ppq, bpm: cfg.bpm, channel: cfg.channel };
+    midi::write_file(output, &tracks, &mc)?;
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_is_consistent() {
+        let c = Config::default();
+        assert!(c.fft_size.is_power_of_two());
+        assert!(c.pitch_hi > c.pitch_lo);
+        assert!(c.theta_hi > c.theta_lo);
+        assert!(c.l_max > c.l_ref);
+    }
+}
