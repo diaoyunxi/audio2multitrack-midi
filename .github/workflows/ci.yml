@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  statuses: write
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -13,11 +17,40 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
         run: cargo build --release --all-targets
-      - name: Test
-        run: cargo test --all-targets
+      - name: Unit tests
+        run: cargo test --lib 2>&1 | tee /tmp/test-lib.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Integration test
+        run: cargo test --test pipeline 2>&1 | tee /tmp/test-int.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Diagnose failure
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          lines = []
+          for f in ['/tmp/test-lib.log', '/tmp/test-int.log']:
+              try:
+                  for l in open(f, errors='replace'):
+                      if any(k in l for k in ('FAILED', 'panicked at', 'assertion', 'error[', 'test result:')):
+                          lines.append(l.strip())
+              except FileNotFoundError:
+                  pass
+          desc = ' | '.join(lines)[:135] or 'no detail'
+          data = json.dumps({'state': 'failure', 'context': 'test-diag', 'description': desc}).encode()
+          req = urllib.request.Request(
+              'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/statuses/' + os.environ['GITHUB_SHA'],
+              data=data,
+              headers={'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'},
+              method='POST')
+          try:
+              print(urllib.request.urlopen(req, timeout=10).status)
+          except Exception as e:
+              print('diag post failed', e)
+          PY
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Generate synthetic demo audio
         run: cargo run --release --example gen_demo -- demo.wav
       - name: End-to-end transcription
         run: cargo run --release -- -i demo.wav -o demo.mid --clusters 3 --bpm 120
       - name: Verify MIDI header
-        run: python3 -c "d=open('demo.mid','rb').read(); assert d[:4]==b'MThd' and d[8:10]==b'\\x00\\x01'; print('SMF Type 1 OK', len(d), 'bytes', d[10]*256+d[11], 'tracks')"
+        run: python3 -c "d=open('demo.mid','rb').read(); assert d[:4]==b'MThd' and d[8:10]==bytes([0,1]); print('SMF Type 1 OK', len(d), 'bytes', d[10]*256+d[11], 'tracks')"
