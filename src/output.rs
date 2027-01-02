@@ -52,20 +52,28 @@ fn pipe_to(mut cmd: Command, pcm: &[u8], label: &str) -> Result<(), String> {
                 format!("启动 {} 失败: {}", label, e)
             }
         })?;
-    if let Some(mut sin) = child.stdin.take() {
-        sin.write_all(pcm)
-            .map_err(|e| format!("向 {} 写入 PCM 失败: {}", label, e))?;
-    }
+    // 播放器可能因无音频设备立刻退出，此时写 stdin 会 Broken pipe；
+    // 先收好错误，等进程结束再合并 stderr 一起报告，避免只看到一句管道错。
+    let write_err = if let Some(mut sin) = child.stdin.take() {
+        sin.write_all(pcm).err()
+    } else {
+        None
+    };
     let out = child
         .wait_with_output()
         .map_err(|e| format!("等待 {} 失败: {}", label, e))?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    let detail = err.trim().chars().take(400).collect::<String>();
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
         return Err(format!(
-            "{} 退出码 {:?}: {}",
-            label,
-            out.status.code(),
-            err.trim().chars().take(500).collect::<String>()
+            "{} 提前退出（常见原因：无音频设备/缺少显示/参数不支持），退出码 {:?}: {}",
+            label, out.status.code(), detail
+        ));
+    }
+    if let Some(e) = write_err {
+        return Err(format!(
+            "{} 提前关闭输入（常见原因：无音频设备）：{}；{}",
+            label, e, detail
         ));
     }
     Ok(())
