@@ -24,3 +24,17 @@ jobs:
         run: cargo run --release -- -i demo.wav -o demo.mid --clusters 3 --bpm 120
       - name: Verify MIDI header
         run: python3 -c "d=open('demo.mid','rb').read(); assert d[:4]==b'MThd' and d[8:10]==bytes([0,1]); print('SMF Type 1 OK', len(d), 'bytes', d[10]*256+d[11], 'tracks')"
+      - name: Collect artifacts
+        run: |
+          mkdir -p dist
+          cp target/release/audio2midi dist/
+          cp target/release/examples/gen_demo dist/
+          cp demo.wav demo.mid dist/
+          sha256sum dist/* > dist/SHA256SUMS
+          cat dist/SHA256SUMS
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio2midi-linux-x86_64
+          path: dist/
+          if-no-files-found: error
