@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: write
-  statuses: write
 
 jobs:
   check:
@@ -19,29 +18,7 @@ jobs:
       - name: Build
         run: cargo build --release --all-targets
       - name: Test
-        run: cargo test --all-targets 2>&1 | tee /tmp/test.log; test ${PIPESTATUS[0]} -eq 0
-      - name: Diagnose test failure
-        if: failure()
-        run: |
-          python3 - <<'PY'
-          import json, os, urllib.request
-          lines = []
-          try:
-              for l in open('/tmp/test.log', errors='replace'):
-                  if any(k in l for k in ('FAILED', 'panicked at', 'assertion', 'error[', 'test result:', 'left:', 'right:')):
-                      lines.append(l.strip())
-          except FileNotFoundError:
-              pass
-          url = 'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/statuses/' + os.environ['GITHUB_SHA']
-          headers = {'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'}
-          for n, line in enumerate(lines[:14]):
-              data = json.dumps({'state': 'failure', 'context': 'diag-%02d' % n, 'description': line[:135]}).encode()
-              req = urllib.request.Request(url, data=data, headers=headers, method='POST')
-              try: print(urllib.request.urlopen(req, timeout=10).status)
-              except Exception as e: print('post failed', e)
-          PY
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: cargo test --all-targets
       - name: Generate synthetic demo audio
         run: cargo run --release --example gen_demo -- demo.wav
       - name: End-to-end transcription

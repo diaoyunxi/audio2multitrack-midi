@@ -27,6 +27,8 @@ pub struct EventParams {
     pub l_max: f64,
     pub min_frames: usize,
     pub require_onset: bool,
+    /// --require-onset 时允许事件起点与起音峰相差的帧数
+    pub onset_tolerance: usize,
     /// L_ref/L_max 改由事件能量分位数自动估计
     pub auto_level: bool,
     /// 力度下限（文档 clip 下界 1 的工程化可配版本）
@@ -285,7 +287,11 @@ fn collect_note(
     p: &EventParams,
 ) {
     if p.require_onset {
-        let near = onset_set.iter().any(|&o| o.abs_diff(t_on) <= 2);
+        // 判定窗口取 [t_on - tol, t_on + tol]。自适应起音做了最小峰间距约束，
+        // 真实起音峰可能比事件起点早若干帧，固定 ±2 会误杀事件。
+        let near = onset_set
+            .iter()
+            .any(|&o| o.abs_diff(t_on) <= p.onset_tolerance);
         if !near {
             return;
         }
@@ -375,6 +381,7 @@ mod tests {
             l_max: 0.0,
             min_frames: 2,
             require_onset: false,
+            onset_tolerance: 6,
             auto_level: false,
             vel_floor: 1,
         }

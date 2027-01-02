@@ -46,6 +46,8 @@ pub struct Config {
     pub clusters: usize,
     pub min_frames: usize,
     pub require_onset: bool,
+    /// --require-onset 的起音对齐容差（帧）
+    pub onset_tolerance: usize,
     /// 谐波一致性先验门限 rho0（0 = 关闭）
     pub harmonic_gate: f64,
     /// 每帧相对稀疏截断 kappa（0 = 关闭）
@@ -91,6 +93,7 @@ impl Default for Config {
             clusters: 3,
             min_frames: 3,
             require_onset: false,
+            onset_tolerance: 6,
             harmonic_gate: 0.15,
             frame_sparsity: 0.12,
             semitone_nms: 1,
@@ -188,6 +191,7 @@ pub fn transcribe(w: &wav::Wav, cfg: &Config) -> Result<(Vec<midi::TimbreTrack>,
         l_max: cfg.l_max,
         min_frames: cfg.min_frames,
         require_onset: cfg.require_onset,
+        onset_tolerance: cfg.onset_tolerance,
         auto_level: cfg.auto_level,
         vel_floor: cfg.vel_floor,
     };

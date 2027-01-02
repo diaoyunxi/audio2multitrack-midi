@@ -46,6 +46,7 @@ fn help() -> &'static str {
   --no-auto-level          关闭力度分位数自动估计
   --min-frames <n>         最短事件帧数 (默认 3)
   --require-onset          要求事件起点对齐谱通量起音
+  --onset-tol <n>          起音对齐容差帧数 (默认 6)
 
 时值与报文 (第 4/5 节):
   --bpm <f>                恒定速度 (默认 120)
@@ -137,6 +138,7 @@ fn real_main() -> Result<(), String> {
             "--onset-c" => cfg.onset_c = parse_f64(v, a)?,
             "--onset-window" => cfg.onset_window = parse_usize(v, a)?,
             "--onset-min-gap" => cfg.onset_min_gap = parse_usize(v, a)?,
+            "--onset-tol" => cfg.onset_tolerance = parse_usize(v, a)?,
             "--harmonic-gate" => cfg.harmonic_gate = parse_f64(v, a)?,
             "--frame-sparsity" => cfg.frame_sparsity = parse_f64(v, a)?,
             "--semitone-nms" => cfg.semitone_nms = parse_usize(v, a)?,
