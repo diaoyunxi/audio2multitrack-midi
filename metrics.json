@@ -1,0 +1,70 @@
+{
+  "size_bytes": 314,
+  "format": 1,
+  "tracks": 4,
+  "division": 480,
+  "events": 11,
+  "paired_tracks": 4,
+  "total_tracks": 4,
+  "pitch_hit_rate": 1.0,
+  "pitch_hits": 11,
+  "sub_true_pitches": 0,
+  "velocity_min": 20,
+  "velocity_max": 127,
+  "velocity_mean": 59.8,
+  "distinct_pitches": [
+    48,
+    55,
+    60,
+    64,
+    67,
+    71,
+    72,
+    76,
+    79
+  ],
+  "per_track": [
+    {
+      "track": 1,
+      "name": "Timbre 0: bright / harmonic-rich",
+      "program": 81,
+      "n": 4,
+      "pitches": [
+        72,
+        76,
+        79
+      ],
+      "pitch_min": 72,
+      "pitch_max": 79,
+      "true_hits": 4
+    },
+    {
+      "track": 2,
+      "name": "Timbre 1: bright / harmonic-rich",
+      "program": 81,
+      "n": 3,
+      "pitches": [
+        48,
+        55,
+        60
+      ],
+      "pitch_min": 48,
+      "pitch_max": 60,
+      "true_hits": 3
+    },
+    {
+      "track": 3,
+      "name": "Timbre 2: hollow / odd-harmonic",
+      "program": 73,
+      "n": 4,
+      "pitches": [
+        64,
+        67,
+        71
+      ],
+      "pitch_min": 64,
+      "pitch_max": 71,
+      "true_hits": 4
+    }
+  ]
+}
