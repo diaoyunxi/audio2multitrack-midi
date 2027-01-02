@@ -300,7 +300,7 @@ pub fn play_midi(
     let g = volume.max(0.0).min(2.0);
     if (g - 1.0).abs() > 1e-9 {
         for v in pcm.iter_mut() {
-            *v = (v * g).max(-1.0).min(1.0);
+            *v = (*v * g).max(-1.0).min(1.0);
         }
     }
     let msg = output::play(&pcm, fs, player, dry_run)?;

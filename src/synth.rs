@@ -123,7 +123,7 @@ pub fn render(notes: &[PlayNote], cfg: &SynthConfig) -> Vec<f64> {
     if max > 0.0 {
         let g = peak / max;
         for v in x.iter_mut() {
-            *v = (v * g * 1.2).tanh() * peak / 1.2_f64.tanh();
+            *v = (*v * g * 1.2).tanh() * peak / 1.2_f64.tanh();
         }
     }
     x
