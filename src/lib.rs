@@ -14,6 +14,9 @@ pub mod decompose;
 pub mod dsp;
 pub mod events;
 pub mod midi;
+pub mod output;
+pub mod smf;
+pub mod synth;
 pub mod timbre;
 pub mod wav;
 
@@ -248,6 +251,60 @@ pub fn run(input: &str, output: &str, cfg: &Config) -> Result<Report, String> {
     let mc = midi::MidiConfig { ppq: cfg.ppq, bpm: cfg.bpm, channel: cfg.channel };
     midi::write_file(output, &tracks, &mc)?;
     Ok(report)
+}
+
+/// 读 SMF -> 展开音符 -> 加法合成，返回 (PCM, 采样率, 音符数)
+pub fn midi_to_pcm(
+    input: &str,
+    cfg: &synth::SynthConfig,
+) -> Result<(Vec<f64>, u32, usize), String> {
+    let smf = smf::read_file(input)?;
+    let notes = smf::to_play_notes(&smf);
+    let n = notes.len();
+    let pcm = synth::render(&notes, cfg);
+    Ok((pcm, cfg.sample_rate, n))
+}
+
+/// MIDI -> WAV（纯数学合成）
+pub fn midi_to_wav(
+    input: &str,
+    output: &str,
+    cfg: &synth::SynthConfig,
+) -> Result<synth::SynthReport, String> {
+    let (pcm, fs, n) = midi_to_pcm(input, cfg)?;
+    output::write_wav(output, &pcm, fs)?;
+    Ok(synth::SynthReport::from_pcm(&pcm, n, fs))
+}
+
+/// MIDI -> MP3（合成 + 外部编码器）
+pub fn midi_to_mp3(
+    input: &str,
+    output: &str,
+    sc: &synth::SynthConfig,
+    mc: &output::Mp3Config,
+) -> Result<(synth::SynthReport, String), String> {
+    let (pcm, fs, n) = midi_to_pcm(input, sc)?;
+    let tool = output::write_mp3(output, &pcm, fs, mc)?;
+    Ok((synth::SynthReport::from_pcm(&pcm, n, fs), tool))
+}
+
+/// 播放 MIDI（合成 + 系统播放器）
+pub fn play_midi(
+    input: &str,
+    sc: &synth::SynthConfig,
+    player: output::Player,
+    volume: f64,
+    dry_run: bool,
+) -> Result<(synth::SynthReport, String), String> {
+    let (mut pcm, fs, n) = midi_to_pcm(input, sc)?;
+    let g = volume.max(0.0).min(2.0);
+    if (g - 1.0).abs() > 1e-9 {
+        for v in pcm.iter_mut() {
+            *v = (v * g).max(-1.0).min(1.0);
+        }
+    }
+    let msg = output::play(&pcm, fs, player, dry_run)?;
+    Ok((synth::SynthReport::from_pcm(&pcm, n, fs), msg))
 }
 
 #[cfg(test)]

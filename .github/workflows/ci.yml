@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  statuses: write
 
 jobs:
   check:
@@ -16,9 +17,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
-        run: cargo build --release --all-targets
+        run: cargo build --release --all-targets 2>&1 | tee /tmp/build.log; test ${PIPESTATUS[0]} -eq 0
       - name: Test
-        run: cargo test --all-targets
+        run: cargo test --all-targets 2>&1 | tee /tmp/test.log; test ${PIPESTATUS[0]} -eq 0
       - name: Generate synthetic demo audio
         run: cargo run --release --example gen_demo -- demo.wav
       - name: End-to-end transcription
@@ -29,13 +30,35 @@ jobs:
         run: |
           mkdir -p dist
           python3 tools/eval_midi.py demo.mid --json dist/metrics.json
+      - name: MIDI to WAV (pure math additive synth)
+        run: cargo run --release -- synth -i demo.mid -o demo_synth.wav 2>&1 | tee -a /tmp/run.log; test ${PIPESTATUS[0]} -eq 0
+      - name: MIDI to MP3 (external encoder backend)
+        run: cargo run --release -- mp3 -i demo.mid -o demo.mp3 --bitrate 192 2>&1 | tee -a /tmp/run.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Play (dry run) and probe
+        run: |
+          set -o pipefail
+          { cargo run --release -- probe -i demo.mid
+            cargo run --release -- play -i demo.mid --dry-run
+            cargo run --release -- play --list-players; } 2>&1 | tee -a /tmp/run.log
+      - name: Verify rendered audio
+        run: |
+          ffprobe -v error -show_entries format=codec_name,duration,bit_rate -of default=nw=1 demo.mp3
+          python3 - <<'PY'
+          import struct, wave
+          with wave.open('demo_synth.wav') as w:
+              assert w.getframerate() == 44100 and w.getnchannels() == 1
+              print('WAV OK', w.getnframes(), 'frames', w.getnframes()/w.getframerate(), 's')
+          d = open('demo.mp3','rb').read()
+          assert d[:3] == b'ID3' or d[0] == 0xFF, 'MP3 头异常'
+          print('MP3 OK', len(d), 'bytes')
+          PY
       - name: Collect artifacts
         run: |
           mkdir -p dist
           cp target/release/audio2midi dist/
           cp target/release/examples/gen_demo dist/
-          cp demo.wav demo.mid dist/
-          (cd dist && sha256sum audio2midi gen_demo demo.wav demo.mid metrics.json > SHA256SUMS)
+          cp demo.wav demo.mid demo_synth.wav demo.mp3 dist/
+          (cd dist && sha256sum audio2midi gen_demo demo.wav demo.mid demo_synth.wav demo.mp3 metrics.json > SHA256SUMS)
           cat dist/SHA256SUMS
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -56,5 +79,29 @@ jobs:
           git add -A
           git commit -q -m "ci: build artifacts for ${GITHUB_SHA:0:8} [skip ci]"
           git push -f --quiet origin ci-artifacts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Diagnose failure
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          lines = []
+          for f in ['/tmp/build.log', '/tmp/test.log', '/tmp/run.log']:
+              try:
+                  for l in open(f, errors='replace'):
+                      if any(k in l for k in ('error[', 'error:', 'FAILED', 'panicked at', 'assertion', 'test result:', '错误:', '退出码')):
+                          lines.append(l.strip())
+              except FileNotFoundError:
+                  pass
+          url = 'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/statuses/' + os.environ['GITHUB_SHA']
+          headers = {'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'}
+          for n, line in enumerate(lines[:14]):
+              data = json.dumps({'state': 'failure', 'context': 'diag-%02d' % n, 'description': line[:135]}).encode()
+              req = urllib.request.Request(url, data=data, headers=headers, method='POST')
+              try: print(urllib.request.urlopen(req, timeout=10).status)
+              except Exception as e: print('post failed', e)
+          if not lines: print('no matching log lines')
+          PY
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

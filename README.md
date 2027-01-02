@@ -44,6 +44,39 @@ cargo test                                       # 单元测试 + 端到端集�
 
 **这不是乐器识别**，只是谱包络分群：`--clusters K` 是「最多轨道数」，空簇不产出空轨。轨道标签（warm/bright/hollow/balanced）与 GM program 仅用于让 MIDI 打开后听感有区分，不代表真实乐器分类。
 
+## 反向：MIDI 播放 / 转 WAV / 转 MP3
+
+CLI 是子命令式；省略子命令名时默认 `transcribe`，旧命令不受影响。
+
+```bash
+audio2midi probe -i demo.mid                    # 只解析摘要，不发声
+audio2midi synth -i demo.mid -o out.wav         # 纯数学加法合成 -> WAV
+audio2midi mp3   -i demo.mid -o out.mp3 --bitrate 192
+audio2midi play  -i demo.mid --dry-run          # 只打印将执行的播放命令
+audio2midi play  -i demo.mid --volume 0.8       # 真播
+audio2midi play  --list-players                 # 列出本机可用播放器
+```
+
+**合成器是纯数学**，与转录一样零 crate 依赖：
+
+$$s(t)=\sum_i v_i\,\mathrm{env}_i(t)\sum_{h=1}^{H}\alpha(\mathrm{prog}_i,h)\,\sin(2\pi h f_{m_i} t)$$
+
+- `f_m = 440·2^((m−69)/12)` 仍是文档第 1 节公式；
+- `α(prog,h)` 由 GM program 决定谐波包络（41 用 `h⁻²`、81 用 `h⁻⁰·⁵`、73 奇次谐波、其余 `h⁻¹·¹`），与 `gen_demo` 合成示例时用的三种音色一致，于是「转录 → 合成」形成可自证的闭环；
+- `env` 为 ADSR 型包络，力度线性缩放，超出 Nyquist 的谐波丢弃，最后峰值归一化 + `tanh` 软削波；
+- SMF 解析完整支持 VLQ、running status、tempo map（tick 按分段积分转秒）、program change、note-on/off 配对、未闭合音符收尾。
+
+**必须如实说明**：MP3 编码与设备播放无法用「纯数学公式」完成，前者需要心理声学模型、子带滤波与霍夫曼码表，后者需要 OS 音频栈。本项目用 `std::process` 调用系统工具实现，不引入 crate 依赖，检测不到就明确报错，不假装成功：
+
+| 能力 | 后端 |
+|---|---|
+| MIDI → WAV | 纯数学 + `src/wav.rs`，无外部依赖 |
+| MIDI → MP3 | `ffmpeg -codec:a libmp3lame`（默认）或 `lame`，`--encoder auto\|ffmpeg\|lame` |
+| 播放 | `ffplay` / `aplay` / `paplay` / `afplay`，`--player auto\|...` |
+| 无音频设备环境 | `--dry-run` 只拼命令、`synth` 导出 WAV、`probe` 看摘要 |
+
+raw s16le PCM 通过 stdin 管道送给编码器/播放器，不落临时文件；仅 macOS `afplay` 需要临时 WAV。`--volume` 用纯数学缩放 PCM，不依赖播放器。
+
 ## 输入与假设
 
 - 输入：**PCM WAV**（16/24/32-bit 整型或 32/64-bit float）。多声道先等幅下混为单通道混合 `x[n]`，即文档第 0 节的 `x(t)=Σᵢ sᵢ(t)+ε(t)`。
@@ -88,10 +121,14 @@ src/decompose.rs   ISTA / KL-NMF / 谐波一致性 / 稀疏与 NMS 先验
 src/events.rs      谱通量 / 自适应起音 / 滞回 / 力度 / 事件级校验 / tick
 src/timbre.rs      音色特征 / 标准化 / k-means / 标签
 src/midi.rs        VLQ / SMF Type 1 写出
+src/smf.rs         SMF 读取 / tempo map / 音符还原
+src/synth.rs       加法合成 / ADSR / 谐波包络 / PCM 转换
+src/output.rs      WAV / MP3 外部编码后端 / 播放后端
 src/lib.rs         Config 与主流程 transcribe()
 src/main.rs        CLI
 examples/gen_demo.rs  合成复音示例音频
-tests/pipeline.rs     端到端校验
+tests/pipeline.rs     转录端到端校验
+tests/render.rs       SMF 解析 / 合成 / WAV 往返 / tempo map 校验
 tools/eval_midi.py    SMF 解析与转录质量量化（CI 产出 metrics.json）
 ```
 
