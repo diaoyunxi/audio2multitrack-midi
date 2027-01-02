@@ -46,6 +46,20 @@ pub struct Config {
     pub clusters: usize,
     pub min_frames: usize,
     pub require_onset: bool,
+    /// 谐波一致性先验门限 rho0（0 = 关闭）
+    pub harmonic_gate: f64,
+    /// 每帧相对稀疏截断 kappa（0 = 关闭）
+    pub frame_sparsity: f64,
+    /// 自适应起音阈值系数 c
+    pub onset_c: f64,
+    /// 自适应起音局部窗口（帧）
+    pub onset_window: usize,
+    /// 起音最小峰间距（帧）
+    pub onset_min_gap: usize,
+    /// 力度映射 L_ref/L_max 用事件能量分位数自动估计
+    pub auto_level: bool,
+    /// 力度下限
+    pub vel_floor: u8,
     pub channel: u8,
 }
 
@@ -63,7 +77,7 @@ impl Default for Config {
             rule: Rule::Ista,
             theta_hi: 0.18,
             theta_lo: 0.08,
-            gamma: 1.5,
+            gamma: 0.0,
             l_ref: -60.0,
             l_max: 0.0,
             bpm: 120.0,
@@ -71,6 +85,13 @@ impl Default for Config {
             clusters: 3,
             min_frames: 3,
             require_onset: false,
+            harmonic_gate: 0.15,
+            frame_sparsity: 0.12,
+            onset_c: 1.6,
+            onset_window: 20,
+            onset_min_gap: 6,
+            auto_level: true,
+            vel_floor: 20,
             channel: 0,
         }
     }
@@ -128,11 +149,18 @@ pub fn transcribe(w: &wav::Wav, cfg: &Config) -> Result<(Vec<midi::TimbreTrack>,
         Rule::Ista => decompose::ista(&frames, &dict, cfg.lambda, cfg.iterations),
         Rule::Kl => decompose::nmf_kl(&frames, &dict, cfg.iterations),
     };
+    // R(E) 的两项先验：谐波一致性（破解 f_{m+12}=2f_m 的八度歧义）+ 帧内相对稀疏
+    decompose::harmonic_consistency_gate(
+        &mut h, &frames, fs, fft_size, cfg.pitch_lo, cfg.harmonics, cfg.harmonic_gate,
+    );
+    decompose::frame_sparsity(&mut h, cfg.frame_sparsity);
     decompose::normalize(&mut h);
 
-    // 第 4 节
-    let flux = events::spectral_flux(&grid);
-    let onset_set = events::onsets(&flux, cfg.gamma);
+    // 第 4 节：平滑谱通量 + 自适应阈值/最小峰间距
+    let flux = events::smoothed_flux(&grid);
+    let onset_set = events::adaptive_onsets(
+        &flux, cfg.gamma, cfg.onset_c, cfg.onset_window, cfg.onset_min_gap,
+    );
     let ep = events::EventParams {
         theta_hi: cfg.theta_hi,
         theta_lo: cfg.theta_lo,
@@ -146,6 +174,8 @@ pub fn transcribe(w: &wav::Wav, cfg: &Config) -> Result<(Vec<midi::TimbreTrack>,
         l_max: cfg.l_max,
         min_frames: cfg.min_frames,
         require_onset: cfg.require_onset,
+        auto_level: cfg.auto_level,
+        vel_floor: cfg.vel_floor,
     };
     let evs = events::build_events(&h, &grid, &onset_set, &ep);
 

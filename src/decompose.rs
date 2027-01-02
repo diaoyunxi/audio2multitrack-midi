@@ -98,6 +98,82 @@ pub fn nmf_kl(frames: &[Vec<f64>], dict: &[Vec<f64>], iterations: usize) -> Vec<
     h
 }
 
+/// 谐波一致性先验（文档「为什么只能到这一步」那一节的直接修补）
+///
+/// f_{m+12} = 2 f_m 使字典列不正交：低八度列 m 的二次谐波恰好是
+/// 高八度列 m+12 的基频，只靠 ||A-WH||^2 会把能量误判给 m。
+/// 这里给 R(E) 补一项「基频存在性」约束：
+///   E_h(m,t) = A[round(h f_m N/fs), t] 附近峰值
+///   rho_m[t] = E_1 / (sum_h E_h + eps)
+///   h'_m,t   = h_m,t * clip(rho_m[t] / rho0, 0, 1)
+/// rho0=0 关闭。纯逐帧代数运算，无优化、无模型。
+pub fn harmonic_consistency_gate(
+    h: &mut [Vec<f64>],
+    frames: &[Vec<f64>],
+    fs: f64,
+    fft_size: usize,
+    pitch_lo: u8,
+    harmonics: usize,
+    rho0: f64,
+) {
+    if rho0 <= 0.0 || h.is_empty() {
+        return;
+    }
+    let df = fs / fft_size as f64;
+    let h_max = harmonics.max(2);
+    let m = h[0].len();
+    let eps = 1e-12;
+    for t in 0..h.len().min(frames.len()) {
+        let a = &frames[t];
+        for j in 0..m {
+            if h[t][j] <= 0.0 {
+                continue;
+            }
+            let f_m = crate::dsp::midi_to_freq(pitch_lo as f64 + j as f64);
+            let mut sum = 0.0_f64;
+            let mut e1 = 0.0_f64;
+            for q in 1..=h_max {
+                let k = (q as f64 * f_m / df).round() as usize;
+                if k >= a.len() {
+                    break;
+                }
+                let lo = k.saturating_sub(1);
+                let hi = (k + 2).min(a.len());
+                let mut peak = 0.0_f64;
+                for kk in lo..hi {
+                    peak = peak.max(a[kk]);
+                }
+                if q == 1 {
+                    e1 = peak;
+                }
+                sum += peak;
+            }
+            let rho = e1 / (sum + eps);
+            let g = (rho / rho0).max(0.0).min(1.0);
+            h[t][j] *= g;
+        }
+    }
+}
+
+/// 每帧相对稀疏先验：只保留不低于「该帧最大激活 × kappa」的列。
+/// 等价于对 h_t 加 L0 型约束，避免归一化后大量弱列同时越过低阈值。
+pub fn frame_sparsity(h: &mut [Vec<f64>], kappa: f64) {
+    if kappa <= 0.0 {
+        return;
+    }
+    for row in h.iter_mut() {
+        let mx = row.iter().fold(0.0_f64, |a, &v| a.max(v));
+        if mx > 0.0 {
+            let cut = kappa * mx;
+            for v in row.iter_mut() {
+                if *v < cut {
+                    *v = 0.0;
+                }
+            }
+        }
+    }
+}
+
 /// 全局最大归一化到 [0,1]，供滞回阈值使用
 pub fn normalize(h: &mut [Vec<f64>]) {
     let max = h
@@ -140,5 +216,31 @@ mod tests {
         let frames = vec![vec![0.8, 0.6]];
         let h = nmf_kl(&frames, &dict, 30);
         assert!(h[0][0] >= 0.0);
+    }
+
+    #[test]
+    fn gate_kills_column_without_fundamental() {
+        // 单帧谱：只在 2*f_60 处有能量，f_60 处为 0
+        // 低八度列 (m=0, pitch 60) 的 rho≈0 应被压掉；高八度列 (m=1, pitch 72) 保留
+        let fs = 44100.0;
+        let n = 2048;
+        let df = fs / n as f64;
+        let f60 = crate::dsp::midi_to_freq(60.0);
+        let mut a = vec![0.0_f64; n / 2 + 1];
+        let k2 = (2.0 * f60 / df).round() as usize;
+        a[k2] = 1.0;
+        let frames = vec![a];
+        let mut h = vec![vec![0.8, 0.8]];
+        harmonic_consistency_gate(&mut h, &frames, fs, n, 60, 4, 0.15);
+        assert!(h[0][0] < 0.01, "无基频证据的列应被抑制, got {}", h[0][0]);
+        assert!(h[0][1] > 0.7, "有基频证据的列应保留, got {}", h[0][1]);
+    }
+
+    #[test]
+    fn frame_sparsity_cuts_weak_columns() {
+        let mut h = vec![vec![1.0, 0.05, 0.5], vec![0.0, 0.0, 0.0]];
+        frame_sparsity(&mut h, 0.2);
+        assert_eq!(h[0], vec![1.0, 0.0, 0.5]);
+        assert_eq!(h[1], vec![0.0, 0.0, 0.0]);
     }
 }

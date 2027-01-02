@@ -48,7 +48,7 @@ fn end_to_end_produces_multitrack_smf() {
     assert_eq!(total, report.events);
     for t in tracks.iter() {
         for e in t.events.iter() {
-            assert!(e.velocity >= 1 && e.velocity <= 127);
+            assert!(e.velocity >= cfg.vel_floor && e.velocity <= 127);
             assert!(e.tick_off > e.tick_on);
             assert!(e.pitch <= 127);
         }

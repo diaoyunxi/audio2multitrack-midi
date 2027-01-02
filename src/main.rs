@@ -26,12 +26,21 @@ fn help() -> &'static str {
   --iterations <n>         迭代次数 (默认 60)
   --rule ista|kl           平方距离+ISTA 或 KL-NMF (默认 ista)
 
+先验项 (破解 f_{m+12}=2f_m 的八度歧义，0 可关闭):
+  --harmonic-gate <rho0>   谐波一致性门限，基频占比低于此值衰减 (默认 0.15)
+  --frame-sparsity <kappa> 帧内相对稀疏截断，低于帧最大值该比例的列置 0 (默认 0.12)
+
 事件化 (第 4 节):
   --theta-hi <f>           滞回上阈 (默认 0.18)
   --theta-lo <f>           滞回下阈 (默认 0.08)
-  --gamma <f>              谱通量起音阈 (默认 1.5)
-  --lref <dB>              力度映射 L_ref (默认 -60)
-  --lmax <dB>              力度映射 L_max (默认 0)
+  --gamma <f>              起音 flux 绝对下限 (默认 0)
+  --onset-c <f>            自适应阈值 mu + c*sigma (默认 1.6)
+  --onset-window <n>       局部统计窗口帧数 (默认 20)
+  --onset-min-gap <n>      起音最小峰间距帧数 (默认 6)
+  --lref <dB>              力度 L_ref；指定即关闭自动估计 (默认自动)
+  --lmax <dB>              力度 L_max；指定即关闭自动估计 (默认自动)
+  --vel-floor <1..127>     力度下限 (默认 20)
+  --no-auto-level          关闭力度分位数自动估计
   --min-frames <n>         最短事件帧数 (默认 3)
   --require-onset          要求事件起点对齐谱通量起音
 
@@ -88,6 +97,11 @@ fn real_main() -> Result<(), String> {
                 i += 1;
                 continue;
             }
+            "--no-auto-level" => {
+                cfg.auto_level = false;
+                i += 1;
+                continue;
+            }
             _ => {}
         }
         if i + 1 >= args.len() {
@@ -117,8 +131,20 @@ fn real_main() -> Result<(), String> {
             "--theta-hi" => cfg.theta_hi = parse_f64(v, a)?,
             "--theta-lo" => cfg.theta_lo = parse_f64(v, a)?,
             "--gamma" => cfg.gamma = parse_f64(v, a)?,
-            "--lref" => cfg.l_ref = parse_f64(v, a)?,
-            "--lmax" => cfg.l_max = parse_f64(v, a)?,
+            "--onset-c" => cfg.onset_c = parse_f64(v, a)?,
+            "--onset-window" => cfg.onset_window = parse_usize(v, a)?,
+            "--onset-min-gap" => cfg.onset_min_gap = parse_usize(v, a)?,
+            "--harmonic-gate" => cfg.harmonic_gate = parse_f64(v, a)?,
+            "--frame-sparsity" => cfg.frame_sparsity = parse_f64(v, a)?,
+            "--lref" => {
+                cfg.l_ref = parse_f64(v, a)?;
+                cfg.auto_level = false;
+            }
+            "--lmax" => {
+                cfg.l_max = parse_f64(v, a)?;
+                cfg.auto_level = false;
+            }
+            "--vel-floor" => cfg.vel_floor = parse_u8(v, a)?,
             "--min-frames" => cfg.min_frames = parse_usize(v, a)?,
             "--clusters" => cfg.clusters = parse_usize(v, a)?,
             "--channel" => cfg.channel = parse_u8(v, a)?,
@@ -137,6 +163,9 @@ fn real_main() -> Result<(), String> {
     }
     if cfg.theta_hi <= cfg.theta_lo || cfg.l_max <= cfg.l_ref {
         return Err("需满足 theta_hi > theta_lo 且 lmax > lref".to_string());
+    }
+    if cfg.vel_floor == 0 || cfg.vel_floor > 127 {
+        return Err("--vel-floor 需在 1..127".to_string());
     }
 
     let report = audio2multitrack_midi::run(&input, &output, &cfg)?;

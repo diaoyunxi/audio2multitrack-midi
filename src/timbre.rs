@@ -18,9 +18,13 @@ pub struct TimbreConfig {
     pub clusters: usize,
 }
 
-/// 6 维音色特征：
-/// 0 基频占比 r1        1 奇次谐波占比 r_odd   2 谐波衰减指数 beta
-/// 3 归一化谱质心        4 谱平坦度             5 起音陡度
+/// 6 维音色特征（全部由「该音自身的谐波峰集合」计算，不含绝对音高）：
+/// 0 基频占比 r1            1 奇次谐波占比 r_odd   2 谐波衰减指数 beta
+/// 3 谐波阶数重心 cen        4 谐波包络平坦度 flat   5 起音陡度
+///
+/// 旧版用整帧全谱算质心/平坦度，会被同时响的其他音污染，且质心带绝对
+/// 音高信息，导致 k-means 实际按音区而非按音色分群。改用 alpha_h 后，
+/// 特征完全由谐波包络形状决定，才是文档 phi(e) 的含义。
 pub fn extract_features(
     events: &[NoteEvent],
     frames: &[Vec<f64>],
@@ -37,11 +41,6 @@ pub fn extract_features(
     for e in events.iter() {
         let f_m = midi_to_freq(e.pitch as f64);
         let mut alpha = vec![0.0_f64; h_max + 1];
-        let mut centroid = 0.0_f64;
-        let mut centroid_den = 0.0_f64;
-        let mut log_sum = 0.0_f64;
-        let mut arith_sum = 0.0_f64;
-        let mut n_bins = 0usize;
         let mut frames_used = 0usize;
 
         let t0 = e.t_on.min(frames.len().saturating_sub(1));
@@ -61,13 +60,6 @@ pub fn extract_features(
                     alpha[h] += peak;
                 }
             }
-            for (k, &v) in a.iter().enumerate() {
-                centroid += k as f64 * v;
-                centroid_den += v;
-                log_sum += (v + eps).ln();
-                arith_sum += v;
-                n_bins += 1;
-            }
             frames_used += 1;
         }
         if frames_used > 0 {
@@ -81,18 +73,15 @@ pub fn extract_features(
         let r1 = alpha[1] / total;
         let r_odd = odd / total;
         let beta = (-(upper / (alpha[1] + eps)).ln() / 2.0_f64.ln()).max(-4.0).min(8.0);
-        let cen = if centroid_den > 0.0 {
-            centroid / centroid_den / k_bins as f64
-        } else {
-            0.0
-        };
-        let flat = if n_bins > 0 {
-            let geo = (log_sum / n_bins as f64).exp();
-            let ari = arith_sum / n_bins as f64 + eps;
-            (geo / ari).max(0.0).min(1.0)
-        } else {
-            0.0
-        };
+        // 谐波阶数重心：只依赖包络形状，与 f_m 无关
+        let cen = (1..=h_max)
+            .map(|h| h as f64 * alpha[h])
+            .sum::<f64>()
+            / (h_max as f64 * total);
+        // 谐波包络平坦度：几何均值 / 算术均值
+        let log_mean = (1..=h_max).map(|h| (alpha[h] + eps).ln()).sum::<f64>() / h_max as f64;
+        let ari = total / h_max as f64 + eps;
+        let flat = (log_mean.exp() / ari).max(0.0).min(1.0);
         // 起音陡度：音高格邻域在起音前后的变化
         let center = (e.pitch as usize).saturating_sub(cfg.pitch_lo as usize) * bps;
         let mut attack = 0.0_f64;
@@ -206,16 +195,17 @@ pub fn kmeans(feats: &[[f64; DIM]], k: usize, iterations: usize) -> (Vec<usize>,
 }
 
 /// 由簇中心的标准化特征给出可读音色标签与 GM program（启发式，不是乐器识别）
+/// 判断依据全部是「谐波包络形状」的 z 值：r1 / r_odd / beta / 阶数重心。
 pub fn describe(center: &[f64; DIM]) -> (&'static str, u8) {
-    // center[3] 谱质心 z 值, center[1] 奇次谐波 z 值, center[2] 衰减指数 z 值
-    let bright = center[3];
+    let r1 = center[0];
     let odd = center[1];
-    let decay = center[2];
-    if bright > 0.35 {
-        ("bright / harmonic-rich", 81) // Lead 1 (square)
-    } else if odd > 0.35 && decay < 0.0 {
+    let beta = center[2];
+    let cen = center[3];
+    if odd > 0.45 {
         ("hollow / odd-harmonic", 73) // Flute
-    } else if bright < -0.35 {
+    } else if beta > 0.35 || cen > 0.45 {
+        ("bright / harmonic-rich", 81) // Lead 1 (square)
+    } else if r1 > 0.25 || beta < -0.35 {
         ("warm / fundamental-heavy", 41) // Viola
     } else {
         ("balanced", 0) // Acoustic Grand Piano
@@ -259,5 +249,53 @@ mod tests {
         assert!((f[0][0] + 1.0).abs() < 1e-9);
         assert!((f[1][0] - 1.0).abs() < 1e-9);
         assert_eq!(f[0][2], 0.0);
+    }
+
+    #[test]
+    fn features_are_pitch_invariant() {
+        // 相同谐波包络、不同音高，前 5 维（不含起音陡度）应一致
+        let fs = 44100.0_f64;
+        let n = 2048usize;
+        let df = fs / n as f64;
+        let amps = [1.0_f64, 0.5, 0.33, 0.25, 0.2, 0.17];
+        let make = |pitch: u8| {
+            let f = midi_to_freq(pitch as f64);
+            let mut a = vec![0.0_f64; n / 2 + 1];
+            for (i, &amp) in amps.iter().enumerate() {
+                let k = ((i + 1) as f64 * f / df).round() as usize;
+                if k < a.len() {
+                    a[k] = amp;
+                }
+            }
+            vec![a]
+        };
+        let ev = |pitch: u8| crate::events::NoteEvent {
+            pitch,
+            velocity: 100,
+            t_on: 0,
+            t_off: 1,
+            tick_on: 0,
+            tick_off: 1,
+            level: 0.0,
+        };
+        let cfg = TimbreConfig {
+            harmonics: 6,
+            fft_size: n,
+            fs,
+            pitch_lo: 21,
+            bins_per_semitone: 1,
+            clusters: 3,
+        };
+        let a = extract_features(&[ev(60)], &make(60), &[], &cfg);
+        let b = extract_features(&[ev(67)], &make(67), &[], &cfg);
+        for d in 0..5 {
+            assert!(
+                (a[0][d] - b[0][d]).abs() < 0.08,
+                "dim {} 不应随音高变化: {} vs {}",
+                d,
+                a[0][d],
+                b[0][d]
+            );
+        }
     }
 }
