@@ -174,6 +174,30 @@ pub fn frame_sparsity(h: &mut [Vec<f64>], kappa: f64) {
     }
 }
 
+/// L0 稀疏先验的欧氏投影：每帧只保留最大的 k 个激活，其余置 0。
+/// 对应 R(E) 中「每时刻同时发声的音数有上界」，直接抑制字典列非正交时
+/// 把一份能量摊薄到一串相邻半音上的解。
+pub fn top_k_sparsity(h: &mut [Vec<f64>], k: usize) {
+    if k == 0 {
+        return;
+    }
+    for row in h.iter_mut() {
+        let mut idx: Vec<usize> = (0..row.len()).filter(|&j| row[j] > 0.0).collect();
+        if idx.len() <= k {
+            continue;
+        }
+        idx.sort_by(|&a, &b| {
+            row[b]
+                .partial_cmp(&row[a])
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.cmp(&b))
+        });
+        for &j in &idx[k..] {
+            row[j] = 0.0;
+        }
+    }
+}
+
 /// 全局最大归一化到 [0,1]，供滞回阈值使用
 pub fn normalize(h: &mut [Vec<f64>]) {
     let max = h
@@ -243,5 +267,15 @@ mod tests {
         frame_sparsity(&mut h, 0.2);
         assert_eq!(h[0], vec![1.0, 0.0, 0.5]);
         assert_eq!(h[1], vec![0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn top_k_keeps_strongest_only() {
+        let mut h = vec![vec![0.9, 0.4, 0.6, 0.2, 0.1]];
+        top_k_sparsity(&mut h, 2);
+        assert_eq!(h[0], vec![0.9, 0.0, 0.6, 0.0, 0.0]);
+        let mut short = vec![vec![0.5, 0.3]];
+        top_k_sparsity(&mut short, 5);
+        assert_eq!(short[0], vec![0.5, 0.3]);
     }
 }

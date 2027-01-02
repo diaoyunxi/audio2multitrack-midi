@@ -14,7 +14,7 @@ fn help() -> &'static str {
   -o, --output <path>      输出 SMF Type 1 多轨 MIDI
 
 时频与音高格 (文档第 1 节):
-  --fft-size <N>           STFT 长度，2 的幂 (默认 2048)
+  --fft-size <N>           STFT 长度，2 的幂 (默认 4096)
   --hop <H>                帧移 (默认 256)
   --pitch-lo <m>           最低 MIDI 音高 (默认 21)
   --pitch-hi <m>           最高 MIDI 音高 (默认 108)
@@ -29,10 +29,11 @@ fn help() -> &'static str {
 先验项 (破解 f_{m+12}=2f_m 的八度歧义，0 可关闭):
   --harmonic-gate <rho0>   谐波一致性门限，基频占比低于此值衰减 (默认 0.15)
   --frame-sparsity <kappa> 帧内相对稀疏截断，低于帧最大值该比例的列置 0 (默认 0.12)
+  --top-k <n>              L0 先验：每帧最多保留 n 个激活，0 关闭 (默认 4)
 
 事件化 (第 4 节):
-  --theta-hi <f>           滞回上阈 (默认 0.18)
-  --theta-lo <f>           滞回下阈 (默认 0.08)
+  --theta-hi <f>           滞回上阈 (默认 0.25)
+  --theta-lo <f>           滞回下阈 (默认 0.12)
   --gamma <f>              起音 flux 绝对下限 (默认 0)
   --onset-c <f>            自适应阈值 mu + c*sigma (默认 1.6)
   --onset-window <n>       局部统计窗口帧数 (默认 20)
@@ -136,6 +137,7 @@ fn real_main() -> Result<(), String> {
             "--onset-min-gap" => cfg.onset_min_gap = parse_usize(v, a)?,
             "--harmonic-gate" => cfg.harmonic_gate = parse_f64(v, a)?,
             "--frame-sparsity" => cfg.frame_sparsity = parse_f64(v, a)?,
+            "--top-k" => cfg.top_k = parse_usize(v, a)?,
             "--lref" => {
                 cfg.l_ref = parse_f64(v, a)?;
                 cfg.auto_level = false;
