@@ -29,6 +29,7 @@ fn help() -> &'static str {
 先验项 (破解 f_{m+12}=2f_m 的八度歧义，0 可关闭):
   --harmonic-gate <rho0>   谐波一致性门限，基频占比低于此值衰减 (默认 0.15)
   --frame-sparsity <kappa> 帧内相对稀疏截断，低于帧最大值该比例的列置 0 (默认 0.12)
+  --semitone-nms <r>       半音轴非极大抑制半径，0 关闭 (默认 1)
   --top-k <n>              L0 先验：每帧最多保留 n 个激活，0 关闭 (默认 4)
   --event-gate <rho0>      事件级谐波一致性门限，0 关闭 (默认 0.10)
 
@@ -138,6 +139,7 @@ fn real_main() -> Result<(), String> {
             "--onset-min-gap" => cfg.onset_min_gap = parse_usize(v, a)?,
             "--harmonic-gate" => cfg.harmonic_gate = parse_f64(v, a)?,
             "--frame-sparsity" => cfg.frame_sparsity = parse_f64(v, a)?,
+            "--semitone-nms" => cfg.semitone_nms = parse_usize(v, a)?,
             "--top-k" => cfg.top_k = parse_usize(v, a)?,
             "--event-gate" => cfg.event_gate = parse_f64(v, a)?,
             "--lref" => {

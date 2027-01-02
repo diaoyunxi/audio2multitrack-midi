@@ -50,6 +50,8 @@ pub struct Config {
     pub harmonic_gate: f64,
     /// 每帧相对稀疏截断 kappa（0 = 关闭）
     pub frame_sparsity: f64,
+    /// 半音轴非极大抑制半径（0 = 关闭）
+    pub semitone_nms: usize,
     /// L0 先验：每帧最多保留的激活数（0 = 关闭）
     pub top_k: usize,
     /// 事件级谐波一致性门限（0 = 关闭）
@@ -91,6 +93,7 @@ impl Default for Config {
             require_onset: false,
             harmonic_gate: 0.15,
             frame_sparsity: 0.12,
+            semitone_nms: 1,
             top_k: 4,
             event_gate: 0.10,
             onset_c: 1.6,
@@ -156,12 +159,14 @@ pub fn transcribe(w: &wav::Wav, cfg: &Config) -> Result<(Vec<midi::TimbreTrack>,
         Rule::Ista => decompose::ista(&frames, &dict, cfg.lambda, cfg.iterations),
         Rule::Kl => decompose::nmf_kl(&frames, &dict, cfg.iterations),
     };
-    // R(E) 的三项先验：谐波一致性（破解 f_{m+12}=2f_m 八度歧义）
-    // + 帧内相对稀疏 + L0 音数上界（抑制能量摊薄到相邻半音）
+    // R(E) 的四项先验：谐波一致性（破解 f_{m+12}=2f_m 八度歧义）
+    // + 帧内相对稀疏 + 半音轴 NMS（破解低音区字典列频率重叠）
+    // + L0 音数上界
     decompose::harmonic_consistency_gate(
         &mut h, &frames, fs, fft_size, cfg.pitch_lo, cfg.harmonics, cfg.harmonic_gate,
     );
     decompose::frame_sparsity(&mut h, cfg.frame_sparsity);
+    decompose::semitone_nms(&mut h, cfg.semitone_nms);
     decompose::top_k_sparsity(&mut h, cfg.top_k);
     decompose::normalize(&mut h);
 

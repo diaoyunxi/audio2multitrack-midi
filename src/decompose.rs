@@ -198,6 +198,39 @@ pub fn top_k_sparsity(h: &mut [Vec<f64>], k: usize) {
     }
 }
 
+/// 半音轴非极大抑制（1D NMS），针对「字典列在频率上重叠」而非八度歧义。
+///
+/// 低音区半音间隔可小于 STFT 分辨率 df=fs/N，相邻半音的字典列高度相关，
+/// ISTA 会把一份能量摊薄成一串连续半音。这里只保留半音轴上的局部极大：
+///   h'_m,t = h_m,t * 1[ h_m,t = max_{|q-m|<=r} h_q,t ]
+/// r=0 关闭。取值相同时保留较小索引，保证确定性。
+pub fn semitone_nms(h: &mut [Vec<f64>], radius: usize) {
+    if radius == 0 {
+        return;
+    }
+    for row in h.iter_mut() {
+        let mut keep = vec![true; row.len()];
+        for j in 0..row.len() {
+            if row[j] <= 0.0 {
+                continue;
+            }
+            let lo = j.saturating_sub(radius);
+            let hi = (j + radius + 1).min(row.len());
+            for q in lo..hi {
+                if q != j && (row[q] > row[j] || (row[q] == row[j] && q < j)) {
+                    keep[j] = false;
+                    break;
+                }
+            }
+        }
+        for j in 0..row.len() {
+            if !keep[j] {
+                row[j] = 0.0;
+            }
+        }
+    }
+}
+
 /// 全局最大归一化到 [0,1]，供滞回阈值使用
 pub fn normalize(h: &mut [Vec<f64>]) {
     let max = h
@@ -267,6 +300,14 @@ mod tests {
         frame_sparsity(&mut h, 0.2);
         assert_eq!(h[0], vec![1.0, 0.0, 0.5]);
         assert_eq!(h[1], vec![0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn nms_collapses_adjacent_semitones() {
+        // 一串相邻半音的摊薄激活塌缩成两个相距 >1 半音的峰
+        let mut h = vec![vec![0.2, 0.5, 0.9, 0.7, 0.1, 0.8, 0.3]];
+        semitone_nms(&mut h, 1);
+        assert_eq!(h[0], vec![0.0, 0.0, 0.9, 0.0, 0.0, 0.8, 0.0]);
     }
 
     #[test]
