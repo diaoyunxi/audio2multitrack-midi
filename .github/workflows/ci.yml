@@ -2,11 +2,12 @@ name: build-test
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   check:
@@ -38,3 +39,17 @@ jobs:
           name: audio2midi-linux-x86_64
           path: dist/
           if-no-files-found: error
+      - name: Publish artifacts to ci-artifacts branch
+        run: |
+          mkdir -p /tmp/pub
+          cp -r dist/. /tmp/pub/
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-artifacts
+          git rm -rf . > /dev/null 2>&1 || true
+          cp -r /tmp/pub/. .
+          git add -A
+          git commit -q -m "ci: build artifacts for ${GITHUB_SHA:0:8} [skip ci]"
+          git push -f --quiet origin ci-artifacts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
