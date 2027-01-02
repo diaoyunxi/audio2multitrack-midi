@@ -80,6 +80,10 @@ fn emit_track(evs: &mut Vec<Ev>) -> Vec<u8> {
     out.extend_from_slice(b"MTrk");
     out.extend_from_slice(&u32be(body.len() as u32));
     out.extend_from_slice(&body);
+    // SMF 规范：chunk 按偶字节对齐，padding 不计入 chunk 长度
+    if body.len() & 1 == 1 {
+        out.push(0);
+    }
     out
 }
 
