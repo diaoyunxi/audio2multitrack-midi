@@ -32,7 +32,7 @@ def parse(path):
         assert d[p:p + 4] == b'MTrk'
         ln = struct.unpack('>I', d[p + 4:p + 8])[0]
         body = d[p + 8:p + 8 + ln]
-        p += 8 + ln
+        p += 8 + ln + (ln & 1)  # SMF chunk 偶字节对齐，padding 不计入长度
         q = tick = 0
         name, prog, ons, offs, tempo = None, None, [], [], None
         while q < len(body):
