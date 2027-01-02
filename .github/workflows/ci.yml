@@ -30,6 +30,16 @@ jobs:
         run: |
           mkdir -p dist
           python3 tools/eval_midi.py demo.mid --json dist/metrics.json
+      - name: Ensure MP3 encoder available
+        run: |
+          if ! command -v ffmpeg > /dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+          python3 - <<'PY' | tee -a /tmp/run.log
+          import shutil
+          for t in ('ffmpeg','lame','ffplay','aplay','paplay'):
+              print('tool', t, shutil.which(t))
+          PY
       - name: MIDI to WAV (pure math additive synth)
         run: cargo run --release -- synth -i demo.mid -o demo_synth.wav 2>&1 | tee -a /tmp/run.log; test ${PIPESTATUS[0]} -eq 0
       - name: MIDI to MP3 (external encoder backend)
@@ -90,7 +100,7 @@ jobs:
           for f in ['/tmp/build.log', '/tmp/test.log', '/tmp/run.log']:
               try:
                   for l in open(f, errors='replace'):
-                      if any(k in l for k in ('error[', 'error:', 'FAILED', 'panicked at', 'assertion', 'test result:', '错误:', '退出码')):
+                      if any(k in l for k in ('error[', 'error:', 'FAILED', 'panicked at', 'assertion', 'test result:', '错误:', '退出码', 'tool ffmpeg', 'tool lame', 'tool ffplay')):
                           lines.append(l.strip())
               except FileNotFoundError:
                   pass
