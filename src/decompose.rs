@@ -221,7 +221,8 @@ mod tests {
     #[test]
     fn gate_kills_column_without_fundamental() {
         // 单帧谱：只在 2*f_60 处有能量，f_60 处为 0
-        // 低八度列 (m=0, pitch 60) 的 rho≈0 应被压掉；高八度列 (m=1, pitch 72) 保留
+        // 低八度列 (j=0, pitch 60) 的 rho≈0 应被压掉；
+        // 高八度列 (j=12, pitch 72) 的基频恰在此处，rho≈1 应保留
         let fs = 44100.0;
         let n = 2048;
         let df = fs / n as f64;
@@ -230,10 +231,10 @@ mod tests {
         let k2 = (2.0 * f60 / df).round() as usize;
         a[k2] = 1.0;
         let frames = vec![a];
-        let mut h = vec![vec![0.8, 0.8]];
+        let mut h = vec![vec![0.8; 13]];
         harmonic_consistency_gate(&mut h, &frames, fs, n, 60, 4, 0.15);
         assert!(h[0][0] < 0.01, "无基频证据的列应被抑制, got {}", h[0][0]);
-        assert!(h[0][1] > 0.7, "有基频证据的列应保留, got {}", h[0][1]);
+        assert!(h[0][12] > 0.7, "有基频证据的列应保留, got {}", h[0][12]);
     }
 
     #[test]

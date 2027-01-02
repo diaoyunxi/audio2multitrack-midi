@@ -362,7 +362,8 @@ mod tests {
             f[t] = 1.0 + 0.05 * ((t as f64 * 1.7).sin() + (t as f64 * 0.9).cos());
         }
         f[50] = 6.0;
-        let fixed = onsets(&f, 1.5);
+        // 低固定阈值会把每个噪声局部极大都当成起音
+        let fixed = onsets(&f, 0.9);
         let adapt = adaptive_onsets(&f, 0.0, 1.6, 20, 6);
         assert!(adapt.len() < fixed.len(), "自适应应更少: {} vs {}", adapt.len(), fixed.len());
         assert!(adapt.iter().any(|&t| t.abs_diff(50) <= 2), "应检出真起音");
