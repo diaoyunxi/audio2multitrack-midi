@@ -30,6 +30,7 @@ fn help() -> &'static str {
   --harmonic-gate <rho0>   谐波一致性门限，基频占比低于此值衰减 (默认 0.15)
   --frame-sparsity <kappa> 帧内相对稀疏截断，低于帧最大值该比例的列置 0 (默认 0.12)
   --top-k <n>              L0 先验：每帧最多保留 n 个激活，0 关闭 (默认 4)
+  --event-gate <rho0>      事件级谐波一致性门限，0 关闭 (默认 0.10)
 
 事件化 (第 4 节):
   --theta-hi <f>           滞回上阈 (默认 0.25)
@@ -138,6 +139,7 @@ fn real_main() -> Result<(), String> {
             "--harmonic-gate" => cfg.harmonic_gate = parse_f64(v, a)?,
             "--frame-sparsity" => cfg.frame_sparsity = parse_f64(v, a)?,
             "--top-k" => cfg.top_k = parse_usize(v, a)?,
+            "--event-gate" => cfg.event_gate = parse_f64(v, a)?,
             "--lref" => {
                 cfg.l_ref = parse_f64(v, a)?;
                 cfg.auto_level = false;
@@ -174,7 +176,7 @@ fn real_main() -> Result<(), String> {
     println!(
         "完成: {} -> {}\n\
          音频 {:.2}s, {} Hz, {} 声道, {} 帧\n\
-         谱通量起音 {}, 音符事件 {}, 音色轨道 {}\n\
+         谱通量起音 {}, 音符事件 {} (谐波校验剔除 {}), 音色轨道 {}\n\
          PPQ {}, BPM {}, 规则 {:?}",
         input,
         output,
@@ -184,6 +186,7 @@ fn real_main() -> Result<(), String> {
         report.frames,
         report.onsets,
         report.events,
+        report.filtered_events,
         report.tracks,
         cfg.ppq,
         cfg.bpm,

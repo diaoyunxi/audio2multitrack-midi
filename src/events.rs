@@ -294,6 +294,63 @@ fn collect_note(
     raws.push(RawNote { t_on, t_off, pitch, level });
 }
 
+/// 事件级谐波一致性校验（文档第 0 节 lambda*R(E) 直接作用在事件集上）
+///
+/// 帧级 gate 是软衰减，经滞回二值化后弱帧仍可能串成事件。这里对每个
+/// 候选事件在其整个持续期上重新估计基频占比：
+///   rho(e) = mean_t E_1(m,t) / (sum_h mean_t E_h(m,t) + eps)
+/// rho(e) < rho0 的事件直接剔除（无基频证据，属分解残差/误激活）。
+/// 返回被剔除的事件数。
+pub fn filter_by_harmonic_consistency(
+    events: &mut Vec<NoteEvent>,
+    frames: &[Vec<f64>],
+    fs: f64,
+    fft_size: usize,
+    harmonics: usize,
+    rho0: f64,
+) -> usize {
+    if rho0 <= 0.0 || events.is_empty() || frames.is_empty() {
+        return 0;
+    }
+    let df = fs / fft_size as f64;
+    let h_max = harmonics.max(2);
+    let eps = 1e-12;
+    let before = events.len();
+    events.retain(|e| {
+        let f_m = crate::dsp::midi_to_freq(e.pitch as f64);
+        let t0 = e.t_on.min(frames.len() - 1);
+        let t1 = e.t_off.min(frames.len()).max(t0 + 1);
+        let mut e_h = vec![0.0_f64; h_max + 1];
+        let mut used = 0usize;
+        for t in t0..t1 {
+            let a = &frames[t];
+            for h in 1..=h_max {
+                let k = (h as f64 * f_m / df).round() as usize;
+                if k >= a.len() {
+                    break;
+                }
+                let lo = k.saturating_sub(1);
+                let hi = (k + 2).min(a.len());
+                let mut peak = 0.0_f64;
+                for kk in lo..hi {
+                    peak = peak.max(a[kk]);
+                }
+                e_h[h] += peak;
+            }
+            used += 1;
+        }
+        if used == 0 {
+            return false;
+        }
+        for h in 1..=h_max {
+            e_h[h] /= used as f64;
+        }
+        let sum: f64 = (1..=h_max).map(|h| e_h[h]).sum();
+        e_h[1] / (sum + eps) >= rho0
+    });
+    before - events.len()
+}
+
 /// 调试用：音高格 bin 的音高
 #[allow(dead_code)]
 pub fn grid_pitch(b: usize, pitch_lo: u8, bps: usize) -> f64 {
@@ -383,6 +440,28 @@ mod tests {
         let e = build_events(&h, &grid, &[], &p);
         assert_eq!(e.len(), 1);
         assert!(e[0].velocity >= 20, "velocity={}", e[0].velocity);
+    }
+
+    #[test]
+    fn event_filter_removes_no_fundamental_event() {
+        let fs = 44100.0_f64;
+        let n = 2048usize;
+        let df = fs / n as f64;
+        let f60 = crate::dsp::midi_to_freq(60.0);
+        let mut a = vec![0.0_f64; n / 2 + 1];
+        // 只在 2*f60 有能量：pitch 60 的事件无基频证据，pitch 72 的有
+        let k2 = (2.0 * f60 / df).round() as usize;
+        a[k2] = 1.0;
+        let frames = vec![a; 5];
+        let mk = |p: u8| NoteEvent {
+            pitch: p, velocity: 100, t_on: 0, t_off: 5,
+            tick_on: 0, tick_off: 10, level: 0.0,
+        };
+        let mut evs = vec![mk(60), mk(72)];
+        let dropped = filter_by_harmonic_consistency(&mut evs, &frames, fs, n, 4, 0.15);
+        assert_eq!(dropped, 1);
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].pitch, 72);
     }
 
     #[test]

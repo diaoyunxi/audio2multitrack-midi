@@ -52,6 +52,8 @@ pub struct Config {
     pub frame_sparsity: f64,
     /// L0 先验：每帧最多保留的激活数（0 = 关闭）
     pub top_k: usize,
+    /// 事件级谐波一致性门限（0 = 关闭）
+    pub event_gate: f64,
     /// 自适应起音阈值系数 c
     pub onset_c: f64,
     /// 自适应起音局部窗口（帧）
@@ -90,6 +92,7 @@ impl Default for Config {
             harmonic_gate: 0.15,
             frame_sparsity: 0.12,
             top_k: 4,
+            event_gate: 0.10,
             onset_c: 1.6,
             onset_window: 20,
             onset_min_gap: 6,
@@ -107,6 +110,7 @@ pub struct Report {
     pub channels: usize,
     pub onsets: usize,
     pub events: usize,
+    pub filtered_events: usize,
     pub tracks: usize,
     pub duration_sec: f64,
 }
@@ -182,7 +186,10 @@ pub fn transcribe(w: &wav::Wav, cfg: &Config) -> Result<(Vec<midi::TimbreTrack>,
         auto_level: cfg.auto_level,
         vel_floor: cfg.vel_floor,
     };
-    let evs = events::build_events(&h, &grid, &onset_set, &ep);
+    let mut evs = events::build_events(&h, &grid, &onset_set, &ep);
+    let filtered_events = events::filter_by_harmonic_consistency(
+        &mut evs, &frames, fs, fft_size, cfg.harmonics, cfg.event_gate,
+    );
 
     // 音色分轨
     let tc = timbre::TimbreConfig {
@@ -218,6 +225,7 @@ pub fn transcribe(w: &wav::Wav, cfg: &Config) -> Result<(Vec<midi::TimbreTrack>,
         channels: w.channels,
         onsets: onset_set.len(),
         events: evs.len(),
+        filtered_events,
         tracks: tracks.len(),
         duration_sec: w.samples.len() as f64 / fs,
     };
