@@ -47,6 +47,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git checkout --orphan ci-artifacts
           git rm -rf . > /dev/null 2>&1 || true
+          git clean -fdx > /dev/null 2>&1 || true
           cp -r /tmp/pub/. .
           git add -A
           git commit -q -m "ci: build artifacts for ${GITHUB_SHA:0:8} [skip ci]"
